@@ -340,6 +340,7 @@ function AssignTraineeModal({ classId, assignedIds, onSave, onClose }) {
 
 function ProgressModal({ classId, onClose }) {
   const [data, setData] = useState(null);
+  const [filter, setFilter] = useState('all');
 
   useEffect(() => { api.getClassProgress(classId).then(setData); }, [classId]);
 
@@ -349,10 +350,40 @@ function ProgressModal({ classId, onClose }) {
     </div>
   );
 
+  const total = data.modules.length;
+  const statusOf = (t) => {
+    const completed = t.modules.filter(m => m.progress?.status === 'completed').length;
+    const started = t.modules.filter(m => m.progress).length;
+    if (total > 0 && completed === total) return 'done';
+    if (started === 0) return 'notstarted';
+    return 'inprogress';
+  };
+  const counts = { all: data.trainees.length, done: 0, inprogress: 0, notstarted: 0 };
+  data.trainees.forEach(t => { counts[statusOf(t)]++; });
+  const visible = data.trainees.filter(t => filter === 'all' || statusOf(t) === filter);
+  const cards = [
+    { key: 'all', label: 'Total trainees', color: 'var(--text, #e5e7eb)' },
+    { key: 'done', label: 'Completed', color: '#16a34a' },
+    { key: 'inprogress', label: 'In progress', color: '#d97706' },
+    { key: 'notstarted', label: 'Not started', color: '#dc2626' },
+  ];
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" style={{ maxWidth: 700 }} onClick={e => e.stopPropagation()}>
         <div className="modal-title">Trainee Progress</div>
+        {data.trainees.length > 0 && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10, marginBottom: 16 }}>
+            {cards.map(c => (
+              <div key={c.key} onClick={() => setFilter(c.key)} title="Click to filter the table"
+                style={{ cursor: 'pointer', textAlign: 'center', padding: '10px 6px', borderRadius: 10,
+                  border: filter === c.key ? `2px solid ${c.color}` : '1px solid rgba(148,163,184,.3)' }}>
+                <div style={{ fontSize: 24, fontWeight: 800, color: c.color }}>{counts[c.key]}</div>
+                <div style={{ fontSize: 11, color: 'var(--muted)' }}>{c.label}</div>
+              </div>
+            ))}
+          </div>
+        )}
         {data.trainees.length === 0 ? (
           <div className="empty"><div className="empty-sub">No trainees assigned yet.</div></div>
         ) : (
@@ -368,7 +399,7 @@ function ProgressModal({ classId, onClose }) {
                 </tr>
               </thead>
               <tbody>
-                {data.trainees.map(t => {
+                {visible.map(t => {
                   const done = t.modules.filter(m => m.progress?.status === 'completed').length;
                   return (
                     <tr key={t.id}>
@@ -391,6 +422,17 @@ function ProgressModal({ classId, onClose }) {
                   );
                 })}
               </tbody>
+              <tfoot>
+                <tr>
+                  <td style={{ fontWeight: 700, fontSize: 12 }}>Completed</td>
+                  {data.modules.map((m, i) => (
+                    <td key={m.id} style={{ textAlign: 'center', fontSize: 12, fontWeight: 700 }}>
+                      {data.trainees.filter(t => t.modules[i]?.progress?.status === 'completed').length}/{data.trainees.length}
+                    </td>
+                  ))}
+                  <td />
+                </tr>
+              </tfoot>
             </table>
           </div>
         )}
