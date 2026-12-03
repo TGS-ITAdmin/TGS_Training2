@@ -94,8 +94,14 @@ router.post('/trainees', async (req, res) => {
 // Bulk create trainees (JSON rows parsed from Excel on the client).
 // Must stay above any '/trainees/:id' routes.
 router.post('/trainees/bulk', async (req, res) => {
-  const { trainees, classId } = req.body;
+  const { trainees, classId, updateExisting, adminPassword } = req.body;
   if (!Array.isArray(trainees) || trainees.length === 0) return res.status(400).json({ error: 'No rows provided' });
+  if (updateExisting) {
+    const admin = await User.findById(req.user.id);
+    if (!adminPassword || !admin || !(await bcrypt.compare(String(adminPassword), admin.password_hash))) {
+      return res.status(403).json({ error: 'Your admin password is incorrect' });
+    }
+  }
   if (trainees.length > 500) return res.status(400).json({ error: 'Max 500 rows per request' });
 
   const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -117,20 +123,31 @@ router.post('/trainees/bulk', async (req, res) => {
   });
 
   try {
-    const existing = await User.find({ email: { $in: valid.map(v => v.email) } }).select('email');
-    const existingSet = new Set(existing.map(u => u.email));
+    const existing = await User.find({ email: { $in: valid.map(v => v.email) } }).select('email role');
+    const existingMap = new Map(existing.map(u => [u.email, u]));
     const toCreate = [];
+    const toUpdate = [];
     for (const v of valid) {
-      if (existingSet.has(v.email)) results[v.idx] = { ...v.base, status: 'failed', reason: 'Email already exists' };
-      else toCreate.push(v);
+      const ex = existingMap.get(v.email);
+      if (!ex) toCreate.push(v);
+      else if (updateExisting && ex.role === 'trainee') toUpdate.push(v);
+      else results[v.idx] = { ...v.base, status: 'failed', reason: ex.role === 'trainee' ? 'Email already exists' : 'Email belongs to a non-trainee account' };
     }
 
     // Async hashing in small batches so the server stays responsive for other users
     const BATCH = 10;
-    for (let i = 0; i < toCreate.length; i += BATCH) {
-      await Promise.all(toCreate.slice(i, i + BATCH).map(async v => {
+    const hashList = [...toCreate, ...toUpdate];
+    for (let i = 0; i < hashList.length; i += BATCH) {
+      await Promise.all(hashList.slice(i, i + BATCH).map(async v => {
         v.hash = await bcrypt.hash(v.password, 10);
       }));
+    }
+
+    let updated = 0;
+    for (const v of toUpdate) {
+      await User.updateOne({ email: v.email, role: 'trainee' }, { $set: { password_hash: v.hash } });
+      results[v.idx] = { ...v.base, status: 'updated' };
+      updated++;
     }
 
     const createdIds = [];
@@ -152,10 +169,28 @@ router.post('/trainees/bulk', async (req, res) => {
 
     res.json({
       created: createdIds.length,
+      updated,
       failed: results.filter(r => r.status === 'failed').length,
       enrolled,
       results,
     });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Admin-only: test whether a guessed password matches a trainee's account.
+// Passwords are stored as one-way hashes and can never be displayed.
+router.post('/trainees/:id/check-password', async (req, res) => {
+  const { adminPassword, candidate } = req.body;
+  try {
+    const admin = await User.findById(req.user.id);
+    if (!adminPassword || !admin || !(await bcrypt.compare(String(adminPassword), admin.password_hash))) {
+      return res.status(403).json({ error: 'Your admin password is incorrect' });
+    }
+    const user = await User.findOne({ _id: req.params.id, role: 'trainee' });
+    if (!user) return res.status(404).json({ error: 'Trainee not found' });
+    res.json({ match: await bcrypt.compare(String(candidate ?? ''), user.password_hash) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }

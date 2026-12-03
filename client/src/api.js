@@ -37,7 +37,8 @@ export const api = {
   // Admin — trainees
   getTrainees: () => req('GET', '/admin/trainees'),
   createTrainee: (data) => req('POST', '/admin/trainees', data),
-  bulkCreateTrainees: (trainees, classId) => req('POST', '/admin/trainees/bulk', { trainees, classId }),
+  bulkCreateTrainees: (trainees, classId, opts = {}) => req('POST', '/admin/trainees/bulk', { trainees, classId, ...opts }),
+  checkTraineePassword: (id, adminPassword, candidate) => req('POST', `/admin/trainees/${id}/check-password`, { adminPassword, candidate }),
   updateTrainee: (id, data) => req('PUT', `/admin/trainees/${id}`, data),
   deleteTrainee: (id) => req('DELETE', `/admin/trainees/${id}`),
 
